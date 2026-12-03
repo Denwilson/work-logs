@@ -2280,20 +2280,53 @@
             }
 
             applyPermissionsVisibility();
+            executeCalculatedSystemMetrics();
+            handleLiveSearchFilter();
             evaluateActiveAccountLockState();
+        }
+
+        // Canonicalize Kenyan phone numbers so visibility keys match regardless of
+        // whether the roster/login stores 07..., 7..., +254..., or 254... format.
+        function normalizeVisibilityPhone(phone) {
+            let digits = String(phone || '').replace(/\D/g, '');
+            if (digits.startsWith('00')) digits = digits.slice(2);
+            if (digits.length === 10 && digits.startsWith('0')) digits = '254' + digits.slice(1);
+            else if (digits.length === 9 && digits.startsWith('7')) digits = '254' + digits;
+            return digits;
+        }
+
+        function getLogsVisibleToCurrentUser() {
+            if (!activeLoggedInUser) return [];
+            if (isFullAdmin()) return globalLogsArray;
+            const currentPhone = normalizeVisibilityPhone(activeLoggedInUser.phone);
+            if (!currentPhone) return [];
+            return globalLogsArray.filter(log => {
+                const visibility = log.visibility || {};
+                const hiddenMap = visibility.hiddenFromWorkers || {};
+                const visibleMap = visibility.visibleToWorkers || {};
+                const explicitlyHidden = Object.keys(hiddenMap).some(phone =>
+                    hiddenMap[phone] === true && normalizeVisibilityPhone(phone) === currentPhone
+                );
+                if (explicitlyHidden) return false;
+                const explicitlyVisible = Object.keys(visibleMap).some(phone =>
+                    visibleMap[phone] === true && normalizeVisibilityPhone(phone) === currentPhone
+                );
+                if (explicitlyVisible) return true;
+                return visibility.hideFromAllWorkers !== true;
+            });
         }
 
         function isColumnChiefAdmin() {
             if (!activeLoggedInUser || !activeLoggedInUser.phone) return false;
-            const p = activeLoggedInUser.phone.trim().replace(/\+/g, '');
+            const p = normalizeVisibilityPhone(activeLoggedInUser.phone);
             return p === SUPER_ADMIN_PHONE;
         }
 
         function isSuperAdmin() {
             if (!activeLoggedInUser || !activeLoggedInUser.phone) return false;
-            const p = activeLoggedInUser.phone.trim().replace(/\+/g, '');
+            const p = normalizeVisibilityPhone(activeLoggedInUser.phone);
             if (p === SUPER_ADMIN_PHONE || p === PHINI_PHONE || p === "254741048773") return true;
-            const match = masterDynamicWorkersArray.find(m => m.phone && m.phone.trim().replace(/\+/g, '') === p);
+            const match = masterDynamicWorkersArray.find(m => m.phone && normalizeVisibilityPhone(m.phone) === p);
             return Boolean(match && match.role === 'admin');
         }
 
@@ -2301,9 +2334,9 @@
             if (!activeLoggedInUser) return false;
             if (activeLoggedInUser.isAdmin === true) return true;
             if (!activeLoggedInUser.phone) return false;
-            const p = activeLoggedInUser.phone.trim().replace(/\+/g, '');
+            const p = normalizeVisibilityPhone(activeLoggedInUser.phone);
             if (p === SUPER_ADMIN_PHONE || p === PHINI_PHONE || p === "254741048773") return true;
-            const match = masterDynamicWorkersArray.find(m => m.phone && m.phone.trim().replace(/\+/g, '') === p);
+            const match = masterDynamicWorkersArray.find(m => m.phone && normalizeVisibilityPhone(m.phone) === p);
             return Boolean(match && match.role === 'admin');
         }
 
@@ -2758,13 +2791,14 @@
             let lastEnteredText = "None Available";
             let lastPaymentText = "None Processed";
             
-            const validLogs = globalLogsArray.filter(l => l.status !== "CANCELLED");
-            if(globalLogsArray.length > 0) {
-                const latest = globalLogsArray[0];
+            const visibleLogs = getLogsVisibleToCurrentUser();
+            const validLogs = visibleLogs.filter(l => l.status !== "CANCELLED");
+            if(visibleLogs.length > 0) {
+                const latest = visibleLogs[0];
                 lastEnteredText = `${latest.employeeName} (${latest.totalBoxes} Boxes on ${formatDateDisplay(latest.dateWorked)})`;
             }
             
-            const strictlyPaidLogs = globalLogsArray.filter(l => l.status === "PAID");
+            const strictlyPaidLogs = visibleLogs.filter(l => l.status === "PAID");
             if(strictlyPaidLogs.length > 0) {
                 const latestPaid = strictlyPaidLogs[0];
                 lastPaymentText = `${latestPaid.employeeName} (Ksh ${latestPaid.calculatedPayout.toLocaleString()} for ${latestPaid.paidBoxes} Boxes)`;
@@ -2793,17 +2827,7 @@
             const selectedStatusOption = document.getElementById('tableStatusSelector').value;
             const tbody = document.getElementById('logTableBody');
             
-            const currentUserIsAdmin = isFullAdmin();
-            const currentUserPhone = activeLoggedInUser && activeLoggedInUser.phone
-                ? activeLoggedInUser.phone.trim().replace(/\\+/g, '')
-                : '';
-            let filtered = globalLogsArray.filter(log => {
-                if (currentUserIsAdmin) return true;
-                const visibility = log.visibility || {};
-                if (visibility.hideFromAllWorkers === true) return false;
-                const hiddenWorkers = visibility.hiddenFromWorkers || {};
-                return hiddenWorkers[currentUserPhone] !== true;
-            });
+            let filtered = getLogsVisibleToCurrentUser();
             if (activeStatusFilterCriteria !== "ALL") {
                 filtered = filtered.filter(l => l.status === activeStatusFilterCriteria);
             }
@@ -2949,8 +2973,8 @@
         }
 
         function triggerDetailedAuditLogInspection(id) {
-            const record = globalLogsArray.find(l => l.id === id);
-            if (!record) return;
+            const record = getLogsVisibleToCurrentUser().find(l => l.id === id);
+            if (!record) { alert('This work log is not available to your account.'); return; }
             const modalBody = document.getElementById('inspectionViewModalBody');
             modalBody.innerHTML = `
                 <div class="p-2">
@@ -3013,7 +3037,7 @@
                 .filter(worker => (worker.role || 'worker') === 'worker' && worker.phone)
                 .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
             workerSelect.innerHTML = '<option value="all">All workers</option>' + workers.map(worker => {
-                const phone = (worker.phone || '').trim().replace(/\+/g, '');
+                const phone = normalizeVisibilityPhone(worker.phone);
                 return `<option value="${escapeHtml(phone)}">${escapeHtml(worker.name || phone)}</option>`;
             }).join('');
 
@@ -3034,7 +3058,8 @@
 
         function renderCurrentLogVisibilitySettings() {
             const log = globalLogsArray.find(item => item.id === document.getElementById('visibilityLogSelect').value);
-            const workerPhone = document.getElementById('visibilityWorkerSelect').value;
+            const selectedWorkerPhone = document.getElementById('visibilityWorkerSelect').value;
+            const workerPhone = selectedWorkerPhone === 'all' ? 'all' : normalizeVisibilityPhone(selectedWorkerPhone);
             const target = document.getElementById('visibilityCurrentSettings');
             const toggle = document.getElementById('visibilityEnabledSwitch');
             if (!log) {
@@ -3045,15 +3070,21 @@
             }
 
             const visibility = log.visibility || {};
+            const hiddenMap = visibility.hiddenFromWorkers || {};
+            const visibleMap = visibility.visibleToWorkers || {};
             const isVisible = workerPhone === 'all'
                 ? visibility.hideFromAllWorkers !== true
-                : visibility.hideFromAllWorkers !== true && !(visibility.hiddenFromWorkers || {})[workerPhone];
+                : Object.keys(hiddenMap).some(phone => hiddenMap[phone] === true && normalizeVisibilityPhone(phone) === workerPhone)
+                    ? false
+                    : Object.keys(visibleMap).some(phone => visibleMap[phone] === true && normalizeVisibilityPhone(phone) === workerPhone)
+                        ? true
+                        : visibility.hideFromAllWorkers !== true;
             toggle.checked = isVisible;
             updateVisibilityToggleLabel();
 
             const hiddenWorkers = visibility.hiddenFromWorkers || {};
             const hiddenNames = masterDynamicWorkersArray
-                .filter(worker => hiddenWorkers[(worker.phone || '').trim().replace(/\+/g, '')] === true)
+                .filter(worker => Object.keys(hiddenWorkers).some(phone => hiddenWorkers[phone] === true && normalizeVisibilityPhone(phone) === normalizeVisibilityPhone(worker.phone)))
                 .map(worker => worker.name);
             const details = [];
             if (visibility.hideFromAllWorkers === true) details.push('Hidden from all workers');
@@ -3069,7 +3100,8 @@
             }
 
             const logId = document.getElementById('visibilityLogSelect').value;
-            const workerPhone = document.getElementById('visibilityWorkerSelect').value;
+            const selectedWorkerPhone = document.getElementById('visibilityWorkerSelect').value;
+            const workerPhone = selectedWorkerPhone === 'all' ? 'all' : normalizeVisibilityPhone(selectedWorkerPhone);
             const isVisible = document.getElementById('visibilityEnabledSwitch').checked;
             const log = globalLogsArray.find(item => item.id === logId);
             if (!log) {
@@ -3083,14 +3115,19 @@
 
             const visibility = {
                 ...(log.visibility || {}),
-                hiddenFromWorkers: { ...((log.visibility || {}).hiddenFromWorkers || {}) }
+                hiddenFromWorkers: { ...((log.visibility || {}).hiddenFromWorkers || {}) },
+                visibleToWorkers: { ...((log.visibility || {}).visibleToWorkers || {}) }
             };
             if (workerPhone === 'all') {
                 visibility.hideFromAllWorkers = !isVisible;
-            } else if (isVisible) {
-                delete visibility.hiddenFromWorkers[workerPhone];
             } else {
-                visibility.hiddenFromWorkers[workerPhone] = true;
+                Object.keys(visibility.hiddenFromWorkers).forEach(phone => { if (normalizeVisibilityPhone(phone) === workerPhone) delete visibility.hiddenFromWorkers[phone]; });
+                Object.keys(visibility.visibleToWorkers).forEach(phone => { if (normalizeVisibilityPhone(phone) === workerPhone) delete visibility.visibleToWorkers[phone]; });
+                if (isVisible) {
+                    if (visibility.hideFromAllWorkers === true) visibility.visibleToWorkers[workerPhone] = true;
+                } else {
+                    visibility.hiddenFromWorkers[workerPhone] = true;
+                }
             }
 
             fastFetch(`${FIREBASE_URL}logs/${logId}.json`, {
@@ -3102,6 +3139,7 @@
                 log.visibility = visibility;
                 localStorage.setItem('meru_cached_logs', JSON.stringify(globalLogsArray));
                 renderCurrentLogVisibilitySettings();
+                executeCalculatedSystemMetrics();
                 handleLiveSearchFilter();
                 alert('Saved work log visibility updated.');
             }).catch(error => {
@@ -3205,7 +3243,7 @@
             let grandTotalPaid = 0;
             let grandTotalUnpaid = 0;
 
-            globalLogsArray.forEach(l => {
+            getLogsVisibleToCurrentUser().forEach(l => {
                 if (tableStatusFilter !== 'ALL' && l.status !== tableStatusFilter) return;
                 if (filterNameInput && l.employeeName.toLowerCase() !== filterNameInput) return;
 
@@ -3382,7 +3420,7 @@
         function buildTruckAnalytics() {
             const tbody = document.getElementById('truckTableBody');
             let truckAggregations = {};
-            globalLogsArray.filter(l => l.status !== "CANCELLED").forEach(log => {
+            getLogsVisibleToCurrentUser().filter(l => l.status !== "CANCELLED").forEach(log => {
                 if(!truckAggregations[log.vehiclePlate]) {
                     truckAggregations[log.vehiclePlate] = { trips: 0, boxes: 0 };
                 }
@@ -3409,7 +3447,7 @@
         function buildLeaderboard() {
             const tbody = document.getElementById('leaderboardTableBody');
             let leaderboardMap = {};
-            globalLogsArray.filter(l => l.status !== "CANCELLED").forEach(log => {
+            getLogsVisibleToCurrentUser().filter(l => l.status !== "CANCELLED").forEach(log => {
                 leaderboardMap[log.employeeName] = (leaderboardMap[log.employeeName] || 0) + (parseInt(log.totalBoxes, 10) || 0);
             });
             const sortedWorkers = Object.keys(leaderboardMap).sort((a,b) => leaderboardMap[b] - leaderboardMap[a]);
@@ -3545,7 +3583,7 @@
                 alert("Please enter a valid full name.");
                 return;
             }
-            if (phone && masterDynamicWorkersArray.some(m => m.phone && m.phone.trim().replace(/\+/g, '') === phone)) {
+            if (phone && masterDynamicWorkersArray.some(m => m.phone && normalizeVisibilityPhone(m.phone) === phone)) {
                 alert("A member with this phone number already exists.");
                 return;
             }
@@ -4452,7 +4490,7 @@
             const startDate = document.getElementById('calcStartDate').value;
             const endDate = document.getElementById('calcEndDate').value;
 
-            let filteredLogs = globalLogsArray;
+            let filteredLogs = getLogsVisibleToCurrentUser();
 
             if (activeStatusFilterCriteria !== "ALL") {
                 filteredLogs = filteredLogs.filter(l => l.status === activeStatusFilterCriteria);
