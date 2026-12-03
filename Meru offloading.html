@@ -4324,6 +4324,10 @@
         }
 
         function launchSecureWorkCancellationPanel() {
+            if (!isFullAdmin()) {
+                alert('Access denied. Only administrators can open work cancellation.');
+                return;
+            }
             renderWorkCancellationTable();
             const modal = new bootstrap.Modal(document.getElementById('workCancellationModal'));
             modal.show();
@@ -4331,12 +4335,17 @@
 
         function renderWorkCancellationTable() {
             const tbody = document.getElementById('workCancellationTableBody');
-            if (globalLogsArray.length === 0) {
+            if (!isFullAdmin()) {
+                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-danger">Administrator access required.</td></tr>`;
+                return;
+            }
+            const visibleLogs = getLogsVisibleToCurrentUser();
+            if (visibleLogs.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-muted">No entries to void.</td></tr>`;
                 return;
             }
             let rowsHtml = '';
-            globalLogsArray.forEach(l => {
+            visibleLogs.forEach(l => {
                 const isCancelled = l.status === 'CANCELLED';
                 rowsHtml += `
                     <tr class="text-dark ${isCancelled ? 'table-secondary opacity-50' : ''}">
@@ -4353,6 +4362,14 @@
         }
 
         function executeWorkLogCancellationPayload(id) {
+            if (!isFullAdmin()) {
+                alert('Access denied. Only administrators can cancel work logs.');
+                return;
+            }
+            if (!getLogsVisibleToCurrentUser().some(log => log.id === id)) {
+                alert('This work log is not available to your account.');
+                return;
+            }
             const reason = prompt("Enter reason for record voiding/cancellation:");
             if (reason) {
                 fastFetch(`${FIREBASE_URL}logs/${id}.json`, {
@@ -4368,12 +4385,17 @@
 
         function renderPreviewDeletionTable() {
             const tbody = document.getElementById('previewDeletionTableBody');
-            if (globalLogsArray.length === 0) {
+            if (!isFullAdmin()) {
+                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-danger">Administrator access required.</td></tr>`;
+                return;
+            }
+            const visibleLogs = getLogsVisibleToCurrentUser();
+            if (visibleLogs.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-muted">No records available for purging.</td></tr>`;
                 return;
             }
             let rowsHtml = '';
-            globalLogsArray.forEach(l => {
+            visibleLogs.forEach(l => {
                 rowsHtml += `
                     <tr class="text-dark">
                         <td class="ps-3 fw-bold">${escapeHtml(l.employeeName)}</td>
@@ -4388,6 +4410,14 @@
         }
 
         function executePreviewDeletion(id) {
+            if (!isFullAdmin()) {
+                alert('Access denied. Only administrators can delete work logs.');
+                return;
+            }
+            if (!getLogsVisibleToCurrentUser().some(log => log.id === id)) {
+                alert('This work log is not available to your account.');
+                return;
+            }
             if (confirm("Permanently purge this record entry?")) {
                 runWithSecurityGate(() => {
                     fastFetch(`${FIREBASE_URL}logs/${id}.json`, {
@@ -4401,6 +4431,10 @@
         }
 
         function clearAllData() {
+            if (!isColumnChiefAdmin()) {
+                alert('Access denied. Only the Main Admin can clear all cloud records.');
+                return;
+            }
             if (confirm("Are you sure you want to clear ALL cloud work records? This action cannot be undone.")) {
                 runWithSecurityGate(() => {
                     fastFetch(`${FIREBASE_URL}logs.json`, {
