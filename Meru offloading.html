@@ -1810,7 +1810,7 @@
                 </div>
                 <div class="modal-body p-4">
                     <div class="alert alert-info small">
-                        Only the Main Admin can change visibility. Hidden logs remain saved and visible to administrators; this controls what worker accounts can see.
+                        Only the Main Admin can change visibility. Hidden logs remain saved. These settings apply to worker and order-admin accounts; the Main Admin always retains access.
                     </div>
                     <form id="logVisibilityForm" onsubmit="saveLogVisibilitySettings(event)">
                         <div class="mb-3">
@@ -1818,11 +1818,11 @@
                             <select id="visibilityLogSelect" class="form-select" required></select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label fw-semibold" for="visibilityWorkerSelect">Select active worker</label>
+                            <label class="form-label fw-semibold" for="visibilityWorkerSelect">Select member</label>
                             <select id="visibilityWorkerSelect" class="form-select" onchange="renderCurrentLogVisibilitySettings()" required>
                                 <option value="all">All workers</option>
                             </select>
-                            <div class="form-text">The list includes current worker accounts in the system roster.</div>
+                            <div class="form-text">The list includes all current worker and order-admin accounts in the system roster.</div>
                         </div>
                         <div class="d-flex align-items-center justify-content-between border rounded p-3 mb-3">
                             <div>
@@ -2297,7 +2297,9 @@
 
         function getLogsVisibleToCurrentUser() {
             if (!activeLoggedInUser) return [];
-            if (isFullAdmin()) return globalLogsArray;
+            // The Chief Admin always retains full access. Order admins are subject
+            // to the same per-member visibility rules as workers.
+            if (isColumnChiefAdmin()) return globalLogsArray;
             const currentPhone = normalizeVisibilityPhone(activeLoggedInUser.phone);
             if (!currentPhone) return [];
             return globalLogsArray.filter(log => {
@@ -3033,12 +3035,15 @@
 
             // The roster registry has no separate active/inactive field; worker-role
             // entries currently present in the registry are treated as active workers.
+            // Include every roster account (workers AND order admins) so the
+            // Main Admin can control visibility for each account individually.
             const workers = [...masterDynamicWorkersArray]
-                .filter(worker => (worker.role || 'worker') === 'worker' && worker.phone)
+                .filter(member => member.phone)
                 .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-            workerSelect.innerHTML = '<option value="all">All workers</option>' + workers.map(worker => {
-                const phone = normalizeVisibilityPhone(worker.phone);
-                return `<option value="${escapeHtml(phone)}">${escapeHtml(worker.name || phone)}</option>`;
+            workerSelect.innerHTML = '<option value="all">All members (workers + admins)</option>' + workers.map(member => {
+                const phone = normalizeVisibilityPhone(member.phone);
+                const roleLabel = member.role === 'admin' ? ' (Admin)' : ' (Worker)';
+                return `<option value="${escapeHtml(phone)}">${escapeHtml(member.name || phone)}${roleLabel}</option>`;
             }).join('');
 
             if (selectedLogId && sortedLogs.some(log => log.id === selectedLogId)) {
@@ -3087,7 +3092,7 @@
                 .filter(worker => Object.keys(hiddenWorkers).some(phone => hiddenWorkers[phone] === true && normalizeVisibilityPhone(phone) === normalizeVisibilityPhone(worker.phone)))
                 .map(worker => worker.name);
             const details = [];
-            if (visibility.hideFromAllWorkers === true) details.push('Hidden from all workers');
+            if (visibility.hideFromAllWorkers === true) details.push('Hidden from all members');
             if (hiddenNames.length) details.push(`Hidden from: ${hiddenNames.join(', ')}`);
             target.innerText = details.length ? details.join(' • ') : 'Visible to all workers';
         }
